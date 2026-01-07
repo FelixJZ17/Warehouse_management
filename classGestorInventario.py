@@ -6,13 +6,15 @@ from PIL import Image, ImageTk
 import pandas as pd
 
 class GestorInventario:
-    def __init__(self, root, excel_path, folder_path):
-        self.root = root
-        self.root.title("Inventory Manager - FELIX")
-        self.root.geometry("1200x800")
+    def __init__(self, parent, excel_path, folder_path, operador):
+        self.window = tk.Toplevel(parent)
+        self.parent = parent
+        self.window.title(f"Inventory Manager - {operador}")
+        self.window.geometry("1200x800")
         
         self.excel_path = excel_path
         self.folder_path = folder_path
+        self.operador = operador
         self.pdf_doc = None
         self.current_page = 0
         
@@ -24,9 +26,11 @@ class GestorInventario:
         self.setup_ui()
         self.actualizar_lista_archivos()
 
+        self.window.protocol("WM_DELETE_WINDOW", self.al_cerrar)
+
     def setup_ui(self):
         # --- COLUMNA IZQUIERDA: ARCHIVOS ---
-        self.frame_left = ttk.LabelFrame(self.root, text="Documents to process")
+        self.frame_left = ttk.LabelFrame(self.window, text="Documents to process")
         self.frame_left.pack(side="left", fill="y", padx=5, pady=5)
         
         self.lista_archivos = tk.Listbox(self.frame_left, width=30)
@@ -34,7 +38,7 @@ class GestorInventario:
         self.lista_archivos.bind('<<ListboxSelect>>', self.cargar_documento)
 
         # --- COLUMNA CENTRAL: VISOR PDF ---
-        self.frame_center = ttk.LabelFrame(self.root, text="Preview")
+        self.frame_center = ttk.LabelFrame(self.window, text="Preview")
         self.frame_center.pack(side="left", fill="both", expand=True, padx=5, pady=5)
         
         self.canvas = tk.Canvas(self.frame_center, bg="gray")
@@ -46,13 +50,16 @@ class GestorInventario:
         ttk.Button(btn_nav, text="Siguiente", command=lambda: self.cambiar_pagina(1)).pack(side="right")
 
         # --- COLUMNA DERECHA: REGISTRO ---
-        self.frame_right = ttk.LabelFrame(self.root, text="Register movement")
+        self.frame_right = ttk.LabelFrame(self.window, text="Register movement")
         self.frame_right.pack(side="right", fill="y", padx=5, pady=5)
 
         ttk.Label(self.frame_right, text="Search Product:").pack()
         self.entry_busqueda = ttk.Entry(self.frame_right)
         self.entry_busqueda.pack(fill="x")
         self.entry_busqueda.bind('<KeyRelease>', self.filtrar_productos)
+
+        btn_refresh = ttk.Button(self.frame_right, text="🔄 Refresh Products", command=self.refrescar_datos)
+        btn_refresh.pack(fill="x", pady=5)
 
         self.list_prod = tk.Listbox(self.frame_right, height=15)
         self.list_prod.pack(fill="x")
@@ -71,16 +78,20 @@ class GestorInventario:
         busqueda = self.entry_busqueda.get().lower()
         self.list_prod.delete(0, tk.END)
         
-        # Filtro por barcode, descripcion o código
-        mask = (
-            self.df_productos['Barcode'].astype(str).str.lower().str.contains(busqueda) |
-            self.df_productos['product_description'].str.lower().str.contains(busqueda) |
-            self.df_productos['Desc_code'].str.lower().str.contains(busqueda)
-        )
-        filtrados = self.df_productos[mask]
-        
-        for index, row in filtrados.iterrows():
-            self.list_prod.insert(tk.END, f"{row['Desc_code']} - {row['product_description']}")
+        # Si no hay búsqueda, mostramos todos los productos
+        if not busqueda:
+            filtrados = self.df_productos
+        else:
+            # Filtro por barcode, descripcion o código
+            mask = (
+                self.df_productos['Barcode'].astype(str).str.lower().str.contains(busqueda) |
+                self.df_productos['product_description'].str.lower().str.contains(busqueda) |
+                self.df_productos['Desc_code'].str.lower().str.contains(busqueda)
+            )
+            filtrados = self.df_productos[mask]
+            
+            for index, row in filtrados.iterrows():
+                self.list_prod.insert(tk.END, f"{row['Desc_code']} - {row['product_description']}")
 
     def cargar_documento(self, event):
         seleccion = self.lista_archivos.get(self.lista_archivos.curselection())
@@ -143,6 +154,7 @@ class GestorInventario:
                 nueva_fila = pd.DataFrame([{
                     'id_mov': pd.Timestamp.now().strftime('%Y%m%d%H%M%S'),
                     'datetime': pd.Timestamp.now(),
+                    'created_by': self.operador,
                     'Product_id': id_producto,
                     'type': tipo,
                     'Quantity': cantidad,
@@ -169,3 +181,29 @@ class GestorInventario:
             messagebox.showerror("Error", "Excel file is open. Close it before prese on SAVE button.")
         except Exception as e:
             messagebox.showerror("Critical Error", f"Unable to save: {e}")
+
+    def refrescar_datos(self):
+        try:
+            # Re-leer el Excel
+            self.df_productos = pd.read_excel(self.excel_path, sheet_name='Product_list')
+            
+            # Limpiar y filtrar de nuevo
+            self.df_productos.columns = self.df_productos.columns.str.strip().str.lower()
+            if 'active' in self.df_productos.columns:
+                self.df_productos = self.df_productos[self.df_productos['active'] == 'Y']
+            
+            # Limpiar buscador y lista visual
+            self.entry_busqueda.delete(0, tk.END)
+            self.filtrar_productos()
+            
+            messagebox.showinfo("Refresh", "Succesfully updated data.")
+        
+        except PermissionError:
+            messagebox.showerror("Error", "Excel file is open. Unable to refresh.")
+        except Exception as e:
+            messagebox.showerror("Error", f"Error in refreshing: {e}")
+
+    def al_cerrar(self):
+        self.window.destroy()
+        # Si ocultaste el menú con withdraw(), aquí lo recuperas con:
+        self.parent.deiconify()
